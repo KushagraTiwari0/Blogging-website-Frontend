@@ -65,8 +65,8 @@ function Profile() {
   
   const articleFilters =
     tab === "favorited"
-      ? { favorited: username }
-      : { author: username };
+      ? { favorited: username, sort: "date" }
+      : { author: username, sort: "date" };
 
   const { isArticlesLoading, articles, ArticlesError } = useArticlesQuery(articleFilters);
 

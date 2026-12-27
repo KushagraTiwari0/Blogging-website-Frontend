@@ -281,6 +281,7 @@ function Article() {
               author={article.author}
               createdAt={article.createdAt}
               article={article}
+              onFavoriteChange={setArticle}
             />
             <ShareButton title={article.title} url={articleUrl} />
           </div>
@@ -326,6 +327,7 @@ function Article() {
             author={article.author}
             createdAt={article.createdAt}
             article={article}
+            onFavoriteChange={setArticle}
           />
           <ShareButton title={article.title} url={articleUrl} />
         </div>

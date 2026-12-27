@@ -8,6 +8,30 @@ import { API_BASE_URL } from "../constants";
 
 const initialFilters = { tag: "", offset: 0, limit: 10, feed: false, sort: "likes" };
 
+const normalizeSort = (value) => (value === "date" ? "date" : "likes");
+
+const loadSavedFilters = (isAuth) => {
+  try {
+    const raw = sessionStorage.getItem("blogging_home_filters");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        const limit = Number(parsed.limit);
+        const offset = Number(parsed.offset);
+        return {
+          ...initialFilters,
+          tag: typeof parsed.tag === "string" ? parsed.tag : "",
+          limit: Number.isFinite(limit) && limit > 0 ? limit : initialFilters.limit,
+          offset: Number.isFinite(offset) && offset >= 0 ? offset : 0,
+          feed: isAuth ? Boolean(parsed.feed) : false,
+          sort: normalizeSort(parsed.sort),
+        };
+      }
+    }
+  } catch {}
+  return { ...initialFilters, feed: isAuth };
+};
+
 const BANNER_TEXTS = [
   "A place to share your knowledge.",
   "Discover stories, thinking, and expertise.",
@@ -62,18 +86,13 @@ function Home() {
   const { isAuth, authUser } = useAuth();
   const navigate = useNavigate();
 
-  const [filters, setFilters] = React.useState(() => {
-    try {
-      const saved = sessionStorage.getItem("blogging_home_filters");
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return { ...initialFilters, feed: isAuth };
-  });
+  const [filters, setFilters] = React.useState(() => loadSavedFilters(isAuth));
   const [feedEmpty, setFeedEmpty] = React.useState(false);
   const [feedChecked, setFeedChecked] = React.useState(false);
   const [isSortOpen, setIsSortOpen] = React.useState(false);
 
   const prevAuth = React.useRef(isAuth);
+  const sortMenuRef = React.useRef(null);
 
   const { isArticlesLoading, articles, ArticlesError } = useArticlesQuery(filters);
 
@@ -82,10 +101,39 @@ function Home() {
     sessionStorage.setItem("blogging_home_filters", JSON.stringify(filters));
   }, [filters]);
 
+  // ── Close sort dropdown on outside click or Escape ─────────
+  React.useEffect(() => {
+    if (!isSortOpen) return;
+
+    const handlePointerDown = (event) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(event.target)) {
+        setIsSortOpen(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setIsSortOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("touchstart", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isSortOpen]);
+
   // ── When auth changes reset filters ───────────────────────
   React.useEffect(() => {
     if (prevAuth.current !== isAuth) {
-      setFilters({ ...initialFilters, feed: isAuth });
+      setFilters((prev) => ({
+        ...initialFilters,
+        feed: isAuth,
+        sort: normalizeSort(prev.sort),
+      }));
       setFeedEmpty(false);
       setFeedChecked(false);
       prevAuth.current = isAuth;
@@ -96,37 +144,57 @@ function Home() {
   React.useEffect(() => {
     if (!isAuth || !filters.feed || feedChecked) return;
 
-    const token = authUser?.token || localStorage.getItem("token");
+    const token = authUser?.token;
+    const config = token ? { headers: { Authorization: `Token ${token}` } } : undefined;
     axios
-      .get(`${API_BASE_URL}/api/articles/feed`, {
-        headers: { Authorization: `Token ${token}` },
-      })
+      .get(`${API_BASE_URL}/api/articles/feed`, config)
       .then(({ data }) => {
         const empty = !data.articles || data.articles.length === 0;
         setFeedEmpty(empty);
         setFeedChecked(true);
-        if (empty) setFilters(initialFilters);
+        if (empty) {
+          setFilters((prev) => ({
+            ...initialFilters,
+            sort: normalizeSort(prev.sort),
+          }));
+        }
       })
       .catch(() => {
         setFeedChecked(true);
       });
-  }, [isAuth, filters.feed, feedChecked]);
+  }, [isAuth, authUser?.token, filters.feed, feedChecked]);
 
   function onTagClick(tag) {
-    setFilters({ ...initialFilters, tag });
+    setFilters((prev) => ({
+      ...initialFilters,
+      tag,
+      sort: normalizeSort(prev.sort),
+    }));
   }
 
   function onGlobalFeedClick() {
-    setFilters(initialFilters);
+    setFilters((prev) => ({
+      ...initialFilters,
+      sort: normalizeSort(prev.sort),
+    }));
   }
 
   function onFeedClick() {
     if (feedEmpty) return;
-    setFilters({ ...initialFilters, feed: true });
+    setFilters((prev) => ({
+      ...initialFilters,
+      feed: true,
+      sort: normalizeSort(prev.sort),
+    }));
+  }
+
+  function onSortChange(sort) {
+    setFilters((prev) => ({ ...prev, sort: normalizeSort(sort), offset: 0 }));
+    setIsSortOpen(false);
   }
 
   function onPageClick(page) {
-    setFilters({ ...filters, offset: page * filters.limit });
+    setFilters((prev) => ({ ...prev, offset: page * prev.limit }));
     window.scrollTo(0, 0);
   }
 
@@ -188,36 +256,44 @@ function Home() {
                     <button
                       type="button"
                       className="nav-link active"
-                      onClick={() => setFilters({ ...initialFilters, tag: filters.tag })}
+                      onClick={() =>
+                        setFilters((prev) => ({
+                          ...initialFilters,
+                          tag: prev.tag,
+                          sort: normalizeSort(prev.sort),
+                        }))
+                      }
                     >
                       # {filters.tag}
                     </button>
                   </li>
                 )}
               </ul>
-              {(!filters.feed || filters.tag) && (
-                <div style={{ display: "flex", gap: "8px", alignItems: "center", paddingBottom: "2px", position: "relative" }}>
-                  <span style={{ fontSize: "0.75rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 600 }}>Sort by:</span>
-                  <div style={{ position: "relative" }}>
-                    <button 
-                      type="button"
-                      className="btn btn-sm btn-outline-primary"
-                      onClick={() => setIsSortOpen(!isSortOpen)}
-                      onBlur={() => setTimeout(() => setIsSortOpen(false), 150)}
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", paddingBottom: "2px", position: "relative" }}>
+                <span style={{ fontSize: "0.75rem", color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 600 }}>Sort by:</span>
+                <div ref={sortMenuRef} style={{ position: "relative" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary"
+                    aria-haspopup="listbox"
+                    aria-expanded={isSortOpen}
+                    onClick={() => setIsSortOpen((open) => !open)}
+                    style={{
+                      cursor: "pointer",
+                      fontFamily: "var(--font-ui)",
+                      padding: "4px 8px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px"
+                    }}
+                  >
+                    {filters.sort === "date" ? "Latest" : "Most Liked"}
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </button>
+                  {isSortOpen && (
+                    <div
+                      role="listbox"
                       style={{
-                        cursor: "pointer",
-                        fontFamily: "var(--font-ui)",
-                        padding: "4px 8px",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "6px"
-                      }}
-                    >
-                      {filters.sort === 'date' ? "Latest" : "Most Liked"}
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                    </button>
-                    {isSortOpen && (
-                      <div style={{
                         position: "absolute",
                         top: "100%",
                         right: 0,
@@ -229,24 +305,30 @@ function Home() {
                         boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
                         display: "flex",
                         flexDirection: "column"
-                      }}>
-                        <div 
-                           className="custom-dropdown-item"
-                           onClick={() => { setFilters({ ...filters, sort: "likes", offset: 0 }); setIsSortOpen(false); }}
-                        >
-                          Most Liked
-                        </div>
-                        <div 
-                           className="custom-dropdown-item"
-                           onClick={() => { setFilters({ ...filters, sort: "date", offset: 0 }); setIsSortOpen(false); }}
-                        >
-                          Latest
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={filters.sort !== "date"}
+                        className="custom-dropdown-item"
+                        onClick={() => onSortChange("likes")}
+                      >
+                        Most Liked
+                      </button>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={filters.sort === "date"}
+                        className="custom-dropdown-item"
+                        onClick={() => onSortChange("date")}
+                      >
+                        Latest
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
 
             {isAuth && isYourFeed && feedChecked && feedEmpty ? (

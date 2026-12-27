@@ -1,5 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import { useAuth } from '../hooks'
 import { API_BASE_URL } from '../constants'
@@ -7,10 +8,16 @@ import { API_BASE_URL } from '../constants'
 function ArticleMeta({ author, createdAt, article, onFavoriteChange }) {
   const { authUser } = useAuth()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
 
   const [favorited, setFavorited]       = useState(article?.favorited ?? false)
   const [favoritesCount, setFavoritesCount] = useState(article?.favoritesCount ?? 0)
   const [isLoading, setIsLoading]       = useState(false)
+
+  useEffect(() => {
+    setFavorited(article?.favorited ?? false)
+    setFavoritesCount(article?.favoritesCount ?? 0)
+  }, [article?.slug, article?.favorited, article?.favoritesCount])
 
   const canUpdate = authUser?.username === author?.username
 
@@ -22,7 +29,8 @@ function ArticleMeta({ author, createdAt, article, onFavoriteChange }) {
     if (isLoading) return
     setIsLoading(true)
 
-    const token = authUser?.token || localStorage.getItem('token')
+    const token = authUser?.token
+    const config = token ? { headers: { Authorization: `Token ${token}` } } : undefined
     const slug  = article?.slug
 
     try {
@@ -30,20 +38,22 @@ function ArticleMeta({ author, createdAt, article, onFavoriteChange }) {
         // Unlike
         const { data } = await axios.delete(
           `${API_BASE_URL}/api/articles/${slug}/favorite`,
-          { headers: { Authorization: `Token ${token}` } }
+          config
         )
-        setFavorited(false)
+        setFavorited(data.article.favorited)
         setFavoritesCount(data.article.favoritesCount)
+        queryClient.invalidateQueries({ queryKey: ['articles'] })
         onFavoriteChange?.(data.article)
       } else {
         // Like
         const { data } = await axios.post(
           `${API_BASE_URL}/api/articles/${slug}/favorite`,
           {},
-          { headers: { Authorization: `Token ${token}` } }
+          config
         )
-        setFavorited(true)
+        setFavorited(data.article.favorited)
         setFavoritesCount(data.article.favoritesCount)
+        queryClient.invalidateQueries({ queryKey: ['articles'] })
         onFavoriteChange?.(data.article)
       }
     } catch (err) {
